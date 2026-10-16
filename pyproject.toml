@@ -7,7 +7,7 @@ name = "allianceauth-altcorp"
 description = "Alliance Auth plugin for tracking alt corporation relationships."
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 dynamic = ["version"]
 # Ranges rather than == pins: this is a plugin installed *into* an Alliance Auth
 # deployment, and an exact pin would downgrade or refuse to install against any
@@ -30,7 +30,7 @@ addopts = "--strict-config --strict-markers --cov=aa_altcorp --cov-report=term-m
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 exclude = ["migrations"]
 
 [tool.ruff.lint]

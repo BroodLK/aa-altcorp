@@ -19,7 +19,7 @@ The alert engine is informational. It never writes to EVE contacts or EVE access
 
 ## Requirements
 
-The plugin supports Python 3.10 through 3.13 and requires:
+The plugin supports Python 3.11 through 3.13 and requires:
 
 ```text
 Alliance Auth >= 5.3, < 6
@@ -106,7 +106,7 @@ On Windows, run the complete local pipeline with:
 .\scripts\run_pipeline.ps1
 ```
 
-GitHub Actions runs pre-commit, the Auth-absent pytest suite on Python 3.10–3.13, and the Alliance Auth integration suite on Python 3.12. See [RELEASING.md](RELEASING.md) for the first push, development workflow, and releases.
+GitHub Actions runs pre-commit, the Auth-absent pytest suite on Python 3.11–3.13, and the Alliance Auth integration suite on Python 3.12. See [RELEASING.md](RELEASING.md) for the first push, development workflow, and releases.
 
 ## License
 

@@ -8,7 +8,7 @@ from django.contrib.auth.models import User
 from esi.exceptions import HTTPClientError, HTTPNotModified
 from esi.models import Token
 
-from aa_altcorp import services
+from aa_altcorp import __version__, services
 from aa_altcorp.models import (
     AltCharacter,
     AltCorporation,
@@ -22,7 +22,7 @@ CHARACTER_ID = 212620763
 
 def test_app_is_installed():
     config = apps.get_app_config("aa_altcorp")
-    assert config.verbose_name == "AA Alt Corp v0.0.13"
+    assert config.verbose_name == f"AA Alt Corp v{__version__}"
 
 
 class _Membership:
