@@ -76,8 +76,29 @@ async def edit_alert_message(bot, alert_pk):
     except discord.NotFound:
         logger.info("Alert %s message was deleted in Discord; nothing to refresh", alert_pk)
         return
+    if _message_matches(message, embed, view):
+        return
     async with _discord_request_slot():
         await message.edit(embed=discord.Embed.from_dict(embed), view=view)
+
+
+def _message_matches(message, embed, view):
+    if len(message.embeds) != 1:
+        return False
+    current = message.embeds[0].to_dict()
+    # Discord supplies metadata such as embed type and thumbnail proxy URLs.
+    def comparable(data):
+        return {
+            key: ({"url": value.get("url")} if key == "thumbnail" else value)
+            for key, value in data.items()
+            if key in {"title", "description", "color", "fields", "footer", "thumbnail"}
+        }
+
+    if comparable(current) != comparable(embed):
+        return False
+    current_components = [component.to_dict() for component in message.components]
+    desired_components = view.to_components() if view else []
+    return current_components == desired_components
 
 
 class _DiscordRequestSlot:

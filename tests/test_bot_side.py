@@ -383,3 +383,63 @@ def test_editing_a_deleted_message_is_survivable(
 
     # No exception: someone deleting the message must not break the refresh task.
     asyncio.run(bot_functions.edit_alert_message(FakeBot(Gone()), alert.pk))
+
+
+def test_refresh_skips_unchanged_message_and_edits_changed_message(
+    alert_settings, make_alert, stub_discord, monkeypatch, bot_db
+):
+    from aa_altcorp.discord import embeds
+
+    bot_functions = _bot_functions(stub_discord, monkeypatch)
+    alert = make_alert()
+    alert.facets.update(state=taxonomy.AlertState.RESOLVED)
+    alert.recompute_state()
+    alert.discord_channel_id = 555
+    alert.discord_message_id = 111
+    alert.save()
+
+    class Embed:
+        def __init__(self, data):
+            self.data = data
+
+        def to_dict(self):
+            return self.data
+
+    class Message:
+        def __init__(self):
+            self.embeds = [Embed({**embeds.resolved_alert_embed(alert), "type": "rich"})]
+            self.components = []
+            self.edits = []
+
+        async def edit(self, **kwargs):
+            self.edits.append(kwargs)
+
+    message = Message()
+    channel = FakeChannel()
+    channel.fetched[111] = message
+    asyncio.run(bot_functions.edit_alert_message(FakeBot(channel), alert.pk))
+    assert not message.edits
+
+    message.embeds[0].data["title"] = "Outdated"
+    asyncio.run(bot_functions.edit_alert_message(FakeBot(channel), alert.pk))
+    assert len(message.edits) == 1
+
+
+def test_message_comparison_checks_buttons_and_ignores_discord_thumbnail_metadata(
+    stub_discord, monkeypatch
+):
+    bot_functions = _bot_functions(stub_discord, monkeypatch)
+    embed = {"title": "Alert", "thumbnail": {"url": "https://example.com/image"}}
+    current_data = {**embed, "thumbnail": {**embed["thumbnail"], "proxy_url": "proxy"}}
+    current_embed = type(
+        "Embed",
+        (),
+        {"to_dict": lambda self: current_data},
+    )()
+    component_data = {"type": 1, "components": [{"type": 2, "custom_id": "action"}]}
+    component = type("Component", (), {"to_dict": lambda self: component_data})()
+    message = type("Message", (), {"embeds": [current_embed], "components": [component]})()
+    view = type("View", (), {"to_components": lambda self: [component_data]})()
+
+    assert bot_functions._message_matches(message, embed, view)
+    assert not bot_functions._message_matches(message, embed, None)
