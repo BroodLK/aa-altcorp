@@ -1,60 +1,154 @@
-name: Automated checks
+name: Automated Checks and Release
+
+env:
+  REDIS_VERSION: latest
 
 on:
   push:
-    branches: ["**"]
+    branches: ['**']
+    tags-ignore: ['**']
   pull_request:
-    branches: ["**"]
+    branches: ['**']
 
 permissions:
   contents: read
 
-# A push to a branch with an open pull request would otherwise run this twice.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   pre-commit:
-    name: Pre-commit checks
-    runs-on: ubuntu-24.04
+    name: Pre Commit Checks
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: pre-commit/action@v3.0.1
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Run Pre Commit Checks
+        uses: pre-commit/action@v3.0.1
 
   pytest:
-    # The plugin test suite, run under tests.settings where Alliance Auth is
-    # deliberately absent. This is the bulk of the suite, including every alert
-    # engine test, so it runs across the whole supported Python range.
+    needs: [pre-commit]
     name: Pytest (Python ${{ matrix.python-version }})
-    needs: pre-commit
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ['3.11', '3.12', '3.13']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Python
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e '.[dev]'
       - run: python -m pytest
 
-  tests:
-    # The Alliance Auth integration suite. Installs and migrates the full Auth
-    # app set, so it runs on one interpreter rather than the whole matrix.
-    name: Alliance Auth integration tests
-    needs: pre-commit
-    runs-on: ubuntu-24.04
+  test-coverage:
+    needs: [pre-commit]
+    name: Alliance Auth integration (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install redis
+        uses: shogo82148/actions-setup-redis@v1.57.0
         with:
-          python-version: "3.12"
-      - run: python -m pip install --upgrade pip tox tox-gh-actions
-      - run: tox -e py312
+          redis-version: ${{ env.REDIS_VERSION }}
+      - name: Verify that redis is up
+        run: redis-cli ping
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Tox
+        run: python -m pip install --upgrade pip tox tox-gh-actions
+      - name: Run Tox
+        run: tox -v
+
+  pypi-build-test:
+    needs: [pytest, test-coverage]
+    name: PyPI Build Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: 'pyproject.toml'
+      - name: Install Tools
+        run: python -m pip install --upgrade pip build setuptools wheel
+      - name: Package Build
+        run: python -m build
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ github.event_name }}-${{ github.sha }}
+          path: dist
+          if-no-files-found: error
+
+  release:
+    needs: [pypi-build-test]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    name: Release & Publish
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: 'pyproject.toml'
+      - name: Check Package Version
+        id: check_version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(python -c "import aa_altcorp; print(aa_altcorp.__version__)")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          TAG_NAME="v$VERSION"
+          IS_NEW=true
+          if gh release view "$TAG_NAME" > /dev/null 2>&1 || gh release view "$VERSION" > /dev/null 2>&1; then
+            echo "A GitHub release for $VERSION already exists."
+            IS_NEW=false
+          elif git show-ref --tags --verify --quiet "refs/tags/$TAG_NAME" || git show-ref --tags --verify --quiet "refs/tags/$VERSION"; then
+            echo "A Git tag for $VERSION already exists."
+            IS_NEW=false
+          fi
+          HTTP_STATUS=$(curl --fail-with-body --silent --show-error -o /dev/null -w "%{http_code}" "https://pypi.org/pypi/allianceauth-altcorp/$VERSION/json") || {
+            if [ "$HTTP_STATUS" != "404" ]; then
+              echo "Unable to check PyPI (HTTP $HTTP_STATUS)." >&2
+              exit 1
+            fi
+          }
+          if [ "$HTTP_STATUS" = "200" ]; then
+            echo "Version $VERSION already exists on PyPI."
+            IS_NEW=false
+          fi
+          echo "is_new_version=$IS_NEW" >> "$GITHUB_OUTPUT"
+      - name: Build Package
+        if: steps.check_version.outputs.is_new_version == 'true'
+        run: |
+          python -m pip install --upgrade pip build setuptools wheel
+          python -m build
+      - name: Create GitHub Release
+        if: steps.check_version.outputs.is_new_version == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.check_version.outputs.version }}
+        run: |
+          TAG_NAME="v$VERSION"
+          gh release create "$TAG_NAME" dist/* --title "$TAG_NAME" --generate-notes
+      - name: Publish to PyPI
+        if: steps.check_version.outputs.is_new_version == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
