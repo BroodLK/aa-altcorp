@@ -86,6 +86,7 @@ def _message_matches(message, embed, view):
     if len(message.embeds) != 1:
         return False
     current = message.embeds[0].to_dict()
+
     # Discord supplies metadata such as embed type and thumbnail proxy URLs.
     def comparable(data):
         return {
